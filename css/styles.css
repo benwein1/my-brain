@@ -258,3 +258,4 @@ code, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; di
 .muted { color: var(--muted); }
 .mt { margin-top: 12px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+#ac .chip.on { outline: 3px solid #fff; outline-offset: 2px; }
