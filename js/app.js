@@ -11,6 +11,7 @@ let brainOpen = false;
 /* ---------------- helpers ---------------- */
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const area = (k) => D.areas.find((a) => a.key === k) || { key: k, name: k, emoji: "•", color: "#8b5cf6" };
+const liveAreas = () => D.areas.filter((a) => a.active !== false);
 const itemsOf = (k) => D.items.filter((i) => i.area === k);
 const num = (v) => (v == null || v === "" ? 0 : +v || 0);
 let toastT;
@@ -249,7 +250,7 @@ function bindQuickAdd() {
   $app.querySelectorAll("[data-qa]").forEach((f) => (f.onsubmit = (ev) => {
     ev.preventDefault();
     const input = f.querySelector("input"); const text = input.value.trim(); if (!text) return;
-    const c = classify(text, D.areas);
+    const c = classify(text, liveAreas());
     const k = f.dataset.qa;
     const item = { ...c, area: k, source: "text" };
     if (k !== c.area) item.kind = { reminders: "task", calendar: "event", ideas: "idea", notes: "note", study: "deadline", nutrition: "meal" }[k] || "note";
@@ -300,7 +301,8 @@ function renderArea(key) {
     const list = itemsOf(key);
     body = quickAdd(key, "להוסיף...") + `<div class="list">${list.map((i) => rowHTML(i)).join("") || `<div class="empty">ריק בינתיים</div>`}</div>`;
   }
-  $app.innerHTML = `<div class="fade-in">${head(a.name, a.emoji, a.color)}${body}</div>` + dock({ left: "home" });
+  $app.innerHTML = `<div class="fade-in">${head(a.name, a.emoji, a.color, D.areas.some((x) => x.key === key) ? `<button class="back" id="editarea" aria-label="עריכת האזור">✏️</button>` : "")}${body}</div>` + dock({ left: "home" });
+  const ea = document.getElementById("editarea"); if (ea) ea.onclick = () => openAreaEdit(area(key));
   bindRows(); bindQuickAdd(); bindDock(key === "claude" ? null : key);
   const sub = document.getElementById("sub");
   if (sub) sub.onclick = () => { location.href = feedUrl(D.feed_token).replace(/^https:/, "webcal:"); };
@@ -410,7 +412,7 @@ function openCapture(autoStart = false, forceKey = null) {
     const text = ta.value.trim();
     const pv = document.getElementById("pv");
     if (!text) { pv.innerHTML = ""; current = []; return; }
-    current = classifyMany(text, D.areas).map((c, i) => {
+    current = classifyMany(text, liveAreas()).map((c, i) => {
       const k = picked[i] || (forceKey && !picked[i] ? forceKey : null);
       return k ? forceArea(c, k) : c;
     });
@@ -534,6 +536,13 @@ function renderSettings() {
       <button class="primary mt" style="width:100%">שמירת יעדים</button>
     </form>
 
+    <div class="section-title">🧠 אזורי המוח</div>
+    <div class="list" id="arealist">${D.areas.map((a, i) => `<div class="row" style="--ac:${esc(a.color)}">
+        <span style="font-size:22px">${esc(a.emoji)}</span>
+        <div class="main" data-edit="${esc(a.key)}"><div class="t">${esc(a.name)}</div>${a.active === false ? `<div class="s">מוסתר</div>` : ""}</div>
+        <button class="small-btn" data-move="${i}" data-dir="-1" aria-label="למעלה" ${i === 0 ? "disabled style=opacity:.3" : ""}>↑</button>
+        <button class="small-btn" data-move="${i}" data-dir="1" aria-label="למטה" ${i === D.areas.length - 1 ? "disabled style=opacity:.3" : ""}>↓</button>
+        <button class="small-btn" data-edit="${esc(a.key)}">עריכה</button></div>`).join("")}</div>
     <div class="section-title">🧩 אזור חדש במוח</div>
     <form class="card" id="af">
       <div class="grid2"><div><label class="f">שם</label><input name="name" placeholder="למשל: כספים" required /></div><div><label class="f">אימוג׳י</label><input name="emoji" placeholder="💰" /></div></div>
@@ -553,6 +562,8 @@ function renderSettings() {
     const f = new FormData(document.getElementById("pt"));
     try { D.push = await api.pushTimes([f.get("a"), f.get("b")].filter(Boolean)); toast("השעות נשמרו"); } catch (e) { toast("שעה לא תקינה"); }
   };
+  $app.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => openAreaEdit(area(b.dataset.edit))));
+  $app.querySelectorAll("[data-move]").forEach((b) => (b.onclick = () => moveArea(+b.dataset.move, +b.dataset.dir)));
   $app.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); toast("הועתק"); } catch { toast("לא הצלחתי להעתיק"); } }));
   document.getElementById("sub").onclick = () => { location.href = feedUrl(D.feed_token).replace(/^https:/, "webcal:"); };
   document.getElementById("gf").onsubmit = async (ev) => {
@@ -577,6 +588,48 @@ function renderSettings() {
   document.getElementById("lo").onclick = () => { if (confirm("לצאת? תצטרך את הקוד כדי להיכנס שוב.")) { setCode(""); D = null; location.hash = ""; boot(); } };
 }
 
+
+
+/* ---------------- edit an area ---------------- */
+const EMOJIS = ["🧠", "⏰", "📅", "💪", "🥗", "💡", "🎓", "📝", "✨", "💰", "📈", "🏠", "❤️", "👨‍👩‍👦", "🐶", "✈️", "🎮", "🏀", "📚", "🎵", "🛒", "🚗", "💼", "🧘"];
+const COLORS = ["#f59e0b", "#3b82f6", "#ef4444", "#22c55e", "#a855f7", "#06b6d4", "#ec4899", "#14b8a6", "#f97316", "#64748b"];
+function openAreaEdit(a) {
+  let emoji = a.emoji || "•", color = a.color || "#8b5cf6";
+  sheet(`<h3>עריכת אזור</h3>
+    <label class="f">שם</label><input id="an" maxlength="30" value="${esc(a.name)}" />
+    <label class="f">אימוג׳י</label>
+    <div class="chips" id="ae">${EMOJIS.map((e) => `<button class="chip ${e === emoji ? "on" : ""}" data-e="${e}" style="font-size:20px;padding:6px 10px">${e}</button>`).join("")}</div>
+    <input id="aei" maxlength="8" value="${esc(emoji)}" placeholder="או כל אימוג׳י אחר" />
+    <label class="f">צבע</label>
+    <div class="chips" id="ac">${COLORS.map((c) => `<button class="chip ${c === color ? "on" : ""}" data-c="${c}" style="--c:${c};width:38px;height:38px;padding:0;background:${c}" aria-label="צבע"></button>`).join("")}</div>
+    <label class="f">מילים שישייכו לכאן (מופרדות בפסיק)</label><textarea id="ak" style="min-height:70px">${esc((a.keywords || []).join(", "))}</textarea>
+    <label class="f" style="display:flex;align-items:center;gap:10px;color:var(--text)"><input id="aa" type="checkbox" style="width:22px;height:22px" ${a.active === false ? "" : "checked"} />להציג במוח</label>
+    <div class="actions"><button class="ghost" id="ax">ביטול</button><button class="primary" id="as">שמירה</button></div>`);
+  const ei = document.getElementById("aei");
+  document.querySelectorAll("#ae [data-e]").forEach((b) => (b.onclick = () => { emoji = b.dataset.e; ei.value = emoji; document.querySelectorAll("#ae .chip").forEach((x) => x.classList.toggle("on", x === b)); }));
+  ei.oninput = () => { emoji = ei.value.trim() || "•"; document.querySelectorAll("#ae .chip").forEach((x) => x.classList.toggle("on", x.dataset.e === emoji)); };
+  document.querySelectorAll("#ac [data-c]").forEach((b) => (b.onclick = () => { color = b.dataset.c; document.querySelectorAll("#ac .chip").forEach((x) => x.classList.toggle("on", x === b)); }));
+  document.getElementById("ax").onclick = closeSheet;
+  document.getElementById("as").onclick = async () => {
+    const name = document.getElementById("an").value.trim(); if (!name) return toast("חסר שם");
+    const next = { ...a, name, emoji: emoji || "•", color, active: document.getElementById("aa").checked,
+      keywords: document.getElementById("ak").value.split(/[,،\n]/).map((x) => x.trim()).filter(Boolean) };
+    try {
+      const saved = await api.saveArea(next);
+      D.areas = D.areas.map((x) => (x.key === saved.key ? saved : x));
+      closeSheet(); toast("האזור עודכן"); render();
+    } catch (e) { handleErr(e); }
+  };
+}
+async function moveArea(i, dir) {
+  const j = i + dir; if (j < 0 || j >= D.areas.length) return;
+  const list = D.areas.slice(); [list[i], list[j]] = [list[j], list[i]];
+  try {
+    const changed = list.map((a, k) => ({ ...a, sort: k + 1 })).filter((a, k) => a.sort !== D.areas.find((x) => x.key === a.key).sort);
+    for (const a of changed) await api.saveArea(a);
+    D.areas = list.map((a, k) => ({ ...a, sort: k + 1 })); render();
+  } catch (e) { handleErr(e); }
+}
 
 /* ---------------- push ---------------- */
 const isStandalone = () => window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;

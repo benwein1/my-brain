@@ -12,6 +12,7 @@ async function demo(fn, args) {
   if (fn === "brain_get") return demoData;
   if (fn === "brain_save_item") { const it = { id: crypto.randomUUID(), created_at: new Date().toISOString(), data: {}, ...args.p_item }; demoData.items = demoData.items.filter((x) => x.id !== it.id).concat(it); return it; }
   if (fn === "brain_push_status") return { devices: 0, times: ["08:30", "20:00"] };
+  if (fn === "brain_save_area") { demoData.areas = demoData.areas.map((a) => (a.key === args.p_area.key ? args.p_area : a)); return args.p_area; }
   return true;
 }
 
