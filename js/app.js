@@ -118,7 +118,7 @@ function ring(pct, color1, color2, big, small) {
     <div class="c"><div><b>${big}</b><span>${small}</span></div></div></div>`;
 }
 const dock = (opts = {}) => `<div class="capture-bar">
-  <button class="dock-btn" data-dock="${opts.left || "calendar"}" aria-label="לו״ז">${opts.left === "home" ? "🧠" : "📅"}</button>
+  <button class="dock-btn" data-dock="${opts.left || "calendar"}" aria-label="${opts.left === "home" ? "בית" : "לו״ז"}">${opts.left === "home" ? "🧠" : "📅"}</button>
   <button class="mic-btn" id="mic"><span class="dot">🎙️</span>מה לשמור במוח?</button>
   <button class="dock-btn" data-dock="claude" aria-label="Claude">✨</button></div>`;
 function bindDock(key = null) {
@@ -154,10 +154,11 @@ function renderHome() {
   const summary = todayList.length ? (todayList.length === 1 ? "דבר אחד היום" : `${todayList.length} דברים היום`)
     : openRem ? (openRem === 1 ? "תזכורת פתוחה אחת" : `${openRem} תזכורות פתוחות`) : "הכול רגוע היום";
 
-  const R = () => Math.min(window.innerWidth - 36, 440) * 0.4;
+  const st = () => Math.min(window.innerWidth * 1.12, 450);
+  const R = () => Math.min(Math.min(window.innerWidth - 36, 440) * 0.4, st() / 2 - 46);
   const pos = (i, n) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
-    return { x: Math.round(Math.cos(a) * R()), y: Math.round(Math.sin(a) * R() * 1.1) };
+    return { x: Math.round(Math.cos(a) * R()), y: Math.round(Math.sin(a) * R() * 0.98) };
   };
   const showPushBanner = pushSupported() && Notification.permission === "default" && !localStorage.getItem("push_dismissed");
 
