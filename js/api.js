@@ -1,10 +1,22 @@
 import { SUPABASE_URL, SUPABASE_KEY } from "./config.js";
 
 const CODE_KEY = "brain_code";
-export const getCode = () => localStorage.getItem(CODE_KEY) || "";
+export const getCode = () => (new URLSearchParams(location.search).has("demo") ? "demo" : localStorage.getItem(CODE_KEY) || "");
 export const setCode = (c) => (c ? localStorage.setItem(CODE_KEY, c) : localStorage.removeItem(CODE_KEY));
 
+// ?demo shows the design with made-up sample data and never touches the database.
+const DEMO = new URLSearchParams(location.search).has("demo");
+let demoData = null;
+async function demo(fn, args) {
+  if (!demoData) demoData = (await import("./demo.js")).sample();
+  if (fn === "brain_get") return demoData;
+  if (fn === "brain_save_item") { const it = { id: crypto.randomUUID(), created_at: new Date().toISOString(), data: {}, ...args.p_item }; demoData.items = demoData.items.filter((x) => x.id !== it.id).concat(it); return it; }
+  if (fn === "brain_push_status") return { devices: 0, times: ["08:30", "20:00"] };
+  return true;
+}
+
 export async function rpc(fn, args = {}) {
+  if (DEMO) return demo(fn, args);
   const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
     method: "POST",
     headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
@@ -34,6 +46,12 @@ export const api = {
   deleteItem: (id) => withCode("brain_delete_item", { p_id: id }),
   setGoals: (goals) => withCode("brain_set_goals", { p_goals: goals }),
   saveArea: (area) => withCode("brain_save_area", { p_area: area }),
+  pushKey: () => rpc("brain_push_public_key"),
+  pushSubscribe: (sub) => withCode("brain_push_subscribe", { p_sub: sub, p_ua: navigator.userAgent }),
+  pushUnsubscribe: (endpoint) => withCode("brain_push_unsubscribe", { p_endpoint: endpoint }),
+  pushStatus: () => withCode("brain_push_status"),
+  pushTimes: (times) => withCode("brain_set_push_times", { p_times: times }),
+  pushTest: () => withCode("brain_push_test"),
 };
 
 export const feedUrl = (token, id) =>

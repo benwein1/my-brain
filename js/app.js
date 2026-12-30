@@ -1,5 +1,5 @@
 import { api, getCode, setCode, feedUrl, healthUrl, SUPABASE_KEY } from "./api.js";
-import { classify } from "./classify.js";
+import { classify, classifyMany, forceArea } from "./classify.js";
 import { today, addDays, weekStart, prettyDay, hhmm, daysBetween, DAYS } from "./dates.js";
 import { brainSVG } from "./brain.js";
 
@@ -65,7 +65,7 @@ async function boot() {
     try { ready = (await api.status()).ready; } catch { /* offline: show login */ }
     return renderLock(!ready);
   }
-  try { D = await api.get(); render(); }
+  try { D = await api.get(); api.pushStatus().then((p) => { D.push = p; }).catch(() => {}); render(); }
   catch (e) { if (e.code === "28000" || /bad_code/.test(e.message)) { setCode(""); return boot(); } $app.innerHTML = `<div class="empty">אין חיבור כרגע. <button class="small-btn" id="retry">לנסות שוב</button></div>`; document.getElementById("retry").onclick = boot; }
 }
 
@@ -111,6 +111,21 @@ function render() {
 }
 
 /* ---------------- home ---------------- */
+function ring(pct, color1, color2, big, small) {
+  const r = 46, c = 2 * Math.PI * r, off = c * (1 - Math.max(0, Math.min(1, pct)));
+  return `<div class="ring"><svg viewBox="0 0 104 104"><defs><linearGradient id="rg${color1.slice(1)}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${color1}"/><stop offset="1" stop-color="${color2}"/></linearGradient></defs>
+    <circle class="tr" cx="52" cy="52" r="${r}"/><circle class="pr" cx="52" cy="52" r="${r}" stroke="url(#rg${color1.slice(1)})" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"/></svg>
+    <div class="c"><div><b>${big}</b><span>${small}</span></div></div></div>`;
+}
+const dock = (opts = {}) => `<div class="capture-bar">
+  <button class="dock-btn" data-dock="${opts.left || "calendar"}" aria-label="לו״ז">${opts.left === "home" ? "🧠" : "📅"}</button>
+  <button class="mic-btn" id="mic"><span class="dot">🎙️</span>מה לשמור במוח?</button>
+  <button class="dock-btn" data-dock="claude" aria-label="Claude">✨</button></div>`;
+function bindDock(key = null) {
+  document.getElementById("mic").onclick = () => openCapture(true, key);
+  $app.querySelectorAll("[data-dock]").forEach((b) => (b.onclick = () => go(b.dataset.dock === "home" ? "#/" : `#/area/${b.dataset.dock}`)));
+}
+
 function renderHome() {
   const areas = D.areas.filter((a) => a.active !== false);
   const t = today();
@@ -121,33 +136,41 @@ function renderHome() {
     else if (a.key === "calendar" || a.key === "study") n = list.filter((i) => i.day && i.day >= t && !i.done).length;
     else if (a.key === "nutrition") n = list.filter((i) => i.day === t).length;
     else if (a.key === "workouts") n = weekLogs().length;
+    else if (a.key === "claude") n = 0;
     else n = list.filter((i) => !i.done).length;
     return [a.key, n];
   }));
   const tot = nutritionTotals();
+  const kGoal = num(D.goals?.kcal) || 2500;
   const logs = weekLogs().filter((w) => w.data?.workout !== "basketball");
   const goalGym = num(D.goals?.gym_per_week) || 3;
   const steps = healthOf("steps", t);
+  const todayList = D.items.filter((i) => i.day === t && !i.done && ["calendar", "study", "reminders"].includes(i.area));
+  const openRem = itemsOf("reminders").filter((i) => !i.done).length;
   const upcoming = D.items.filter((i) => i.day && i.day >= t && !i.done && ["calendar", "study", "reminders"].includes(i.area))
     .sort((a, b) => (a.day + (a.at_time || "99")).localeCompare(b.day + (b.at_time || "99")))[0];
   const hour = +new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jerusalem", hour: "numeric", hourCycle: "h23" }).format(new Date());
   const hello = hour < 5 ? "לילה טוב" : hour < 12 ? "בוקר טוב" : hour < 17 ? "צהריים טובים" : hour < 21 ? "ערב טוב" : "לילה טוב";
+  const summary = todayList.length ? (todayList.length === 1 ? "דבר אחד היום" : `${todayList.length} דברים היום`)
+    : openRem ? (openRem === 1 ? "תזכורת פתוחה אחת" : `${openRem} תזכורות פתוחות`) : "הכול רגוע היום";
 
-  const R = () => Math.min(window.innerWidth - 40, 440) * 0.42;
+  const R = () => Math.min(window.innerWidth - 36, 440) * 0.4;
   const pos = (i, n) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
-    return { x: Math.round(Math.cos(a) * R()), y: Math.round(Math.sin(a) * R() * 1.08) };
+    return { x: Math.round(Math.cos(a) * R()), y: Math.round(Math.sin(a) * R() * 1.1) };
   };
+  const showPushBanner = pushSupported() && Notification.permission === "default" && !localStorage.getItem("push_dismissed");
 
   $app.innerHTML = `
-    <section class="home">
+    <section class="home fade-in">
       <div class="topbar">
         <button class="icon-btn" id="set" aria-label="הגדרות">⚙️</button>
-        <h1>My <span>Brain</span></h1>
-        <button class="icon-btn" id="cl" aria-label="Claude">✨</button>
+        <div class="brand">MY <b>BRAIN</b></div>
+        <button class="icon-btn" data-go="claude" aria-label="Claude">✨</button>
       </div>
-      <div class="greeting">${hello} בן · ${prettyDay(t)} ${+t.slice(8)}.${+t.slice(5, 7)}</div>
+      <div class="hello"><h1>${hello}, <span>בן</span></h1><p>יום ${DAYS[new Date(t + "T12:00").getDay()]}, ${+t.slice(8)}.${+t.slice(5, 7)} · ${summary}</p></div>
       <div class="stage ${brainOpen ? "open" : ""}" id="stage">
+        <div class="rings"><i></i><i></i><i></i><b></b><b></b><b></b></div>
         <svg class="links" id="links"></svg>
         <div class="brain-wrap" id="brain">${brainSVG("hm")}<div class="brain-shadow"></div></div>
         <div class="orbit">
@@ -159,24 +182,27 @@ function renderHome() {
         </div>
         <div class="hint">לגעת במוח כדי לפתוח אותו</div>
       </div>
-      <div class="today">
-        <button class="stat" data-go="nutrition"><div class="v">${tot.kcal.toLocaleString()}</div><div class="l">מתוך ${num(D.goals?.kcal).toLocaleString()} קל׳</div></button>
-        <button class="stat" data-go="workouts"><div class="v">${logs.length}/${goalGym}</div><div class="l">אימונים השבוע</div></button>
-        <button class="stat" data-go="workouts"><div class="v">${steps ? Math.round(steps.value).toLocaleString() : "—"}</div><div class="l">צעדים היום</div></button>
+      <div class="bento">
+        <button class="tile big" data-go="nutrition"><div class="k">🥗 תזונה היום</div>
+          ${ring(tot.kcal / kGoal, "#a78bfa", "#f472b6", tot.kcal.toLocaleString(), `מתוך ${kGoal.toLocaleString()}`)}
+          <div class="k" style="text-align:center">${Math.round(tot.protein)} / ${num(D.goals?.protein)} ג׳ חלבון</div></button>
+        <div class="col">
+          <button class="tile" data-go="workouts"><div class="k">💪 אימונים השבוע</div><div class="v">${logs.length}<small> / ${goalGym}</small></div>
+            <div class="dotsrow">${Array.from({ length: goalGym }, (_, i) => `<i class="${i < logs.length ? "on" : ""}"></i>`).join("")}</div></button>
+          <button class="tile" data-go="workouts"><div class="k">⌚ צעדים היום</div><div class="v">${steps ? Math.round(steps.value).toLocaleString() : "—"}</div></button>
+        </div>
       </div>
-      ${upcoming ? `<button class="row next" data-item="${upcoming.id}"><span style="font-size:22px">${esc(area(upcoming.area).emoji)}</span>
-        <div class="main"><div class="t">${esc(upcoming.title)}</div><div class="s">הבא בתור · ${esc(whenLabel(upcoming))}</div></div></button>` : ""}
-    </section>
-    <div class="capture-bar"><button class="mic-btn" id="mic"><span class="dot">🎙️</span>מה לשמור במוח?</button></div>`;
+      ${upcoming ? `<button class="next" data-item="${upcoming.id}" style="--c:${esc(area(upcoming.area).color)}"><span class="ic">${esc(area(upcoming.area).emoji)}</span>
+        <div class="main"><div class="t">${esc(upcoming.title)}</div><div class="s">הבא בתור · ${esc(whenLabel(upcoming))}</div></div><span class="muted">‹</span></button>` : ""}
+      ${showPushBanner ? `<div class="banner"><span style="font-size:24px">🔔</span><div class="t"><b>תזכורת בבוקר ובערב</b>${isStandalone() ? "08:30 ו-20:00, עם מה שקרוב" : "קודם מוסיפים את האפליקציה למסך הבית, ואז מפעילים כאן"}</div>
+        ${isStandalone() ? `<button class="small-btn" id="pushon">להפעיל</button>` : ""}<button class="small-btn" id="pushx" aria-label="סגירה">✕</button></div>` : ""}
+    </section>${dock()}`;
 
   const stage = document.getElementById("stage");
-  const drawLinks = () => {
-    const svg = document.getElementById("links");
-    const w = stage.clientWidth, hgt = stage.clientHeight;
-    svg.setAttribute("viewBox", `0 0 ${w} ${hgt}`);
-    svg.innerHTML = areas.map((_, i) => { const p = pos(i, areas.length); return `<line x1="${w / 2}" y1="${hgt / 2}" x2="${w / 2 + p.x}" y2="${hgt / 2 + p.y}"/>`; }).join("");
-  };
-  drawLinks();
+  const svg = document.getElementById("links");
+  const w = stage.clientWidth, hgt = stage.clientHeight;
+  svg.setAttribute("viewBox", `0 0 ${w} ${hgt}`);
+  svg.innerHTML = areas.map((_, i) => { const p = pos(i, areas.length); return `<line x1="${w / 2}" y1="${hgt / 2}" x2="${w / 2 + p.x}" y2="${hgt / 2 + p.y}"/>`; }).join("");
   document.getElementById("brain").onclick = () => {
     brainOpen = !brainOpen; stage.classList.toggle("open", brainOpen);
     stage.querySelectorAll(".node").forEach((n, i) => (n.style.transitionDelay = brainOpen ? `${i * 35}ms` : "0ms"));
@@ -186,20 +212,21 @@ function renderHome() {
   $app.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => go(`#/area/${b.dataset.go}`)));
   $app.querySelectorAll("[data-item]").forEach((b) => (b.onclick = () => openItem(D.items.find((x) => x.id === b.dataset.item))));
   document.getElementById("set").onclick = () => go("#/settings");
-  document.getElementById("cl").onclick = () => go("#/area/claude");
-  document.getElementById("mic").onclick = () => openCapture(true);
+  const po = document.getElementById("pushon"); if (po) po.onclick = () => enablePush();
+  const px = document.getElementById("pushx"); if (px) px.onclick = () => { localStorage.setItem("push_dismissed", "1"); render(); };
+  bindDock();
 }
 
 /* ---------------- area pages ---------------- */
-function head(title, emoji, extra = "") {
-  return `<div class="page-head"><button class="back" onclick="history.length>1?history.back():location.hash=''">→</button>
-    <h2>${esc(emoji)} ${esc(title)}</h2>${extra}</div>`;
+function head(title, emoji, color = "#8b5cf6", extra = "") {
+  return `<div class="page-head" style="--ac:${esc(color)}"><button class="back" onclick="history.length>1?history.back():location.hash=''">→</button>
+    <span class="em">${esc(emoji)}</span><h2>${esc(title)}</h2>${extra}</div>`;
 }
 function rowHTML(i, opts = {}) {
   const a = area(i.area);
   const sub = [opts.showArea ? `${a.emoji} ${a.name}` : "", whenLabel(i), i.body && !opts.noBody ? i.body.slice(0, 70) : ""].filter(Boolean).join(" · ");
   const check = opts.check !== false && ["reminders", "calendar", "study", "notes"].includes(i.area);
-  return `<div class="row ${i.done ? "done" : ""}" data-id="${i.id}">
+  return `<div class="row ${i.done ? "done" : ""}" data-id="${i.id}" style="--ac:${esc(a.color)}">
     ${check ? `<button class="chk ${i.done ? "on" : ""}" data-chk="${i.id}" aria-label="סימון">${i.done ? "✓" : ""}</button>` : ""}
     <div class="main" data-open="${i.id}"><div class="t">${esc(i.title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ""}</div>
     ${opts.right || ""}
@@ -272,9 +299,8 @@ function renderArea(key) {
     const list = itemsOf(key);
     body = quickAdd(key, "להוסיף...") + `<div class="list">${list.map((i) => rowHTML(i)).join("") || `<div class="empty">ריק בינתיים</div>`}</div>`;
   }
-  $app.innerHTML = head(a.name, a.emoji) + body + `<div class="capture-bar"><button class="mic-btn" id="mic"><span class="dot">🎙️</span>מה לשמור במוח?</button></div>`;
-  bindRows(); bindQuickAdd();
-  document.getElementById("mic").onclick = () => openCapture(true, key === "claude" ? null : key);
+  $app.innerHTML = `<div class="fade-in">${head(a.name, a.emoji, a.color)}${body}</div>` + dock({ left: "home" });
+  bindRows(); bindQuickAdd(); bindDock(key === "claude" ? null : key);
   const sub = document.getElementById("sub");
   if (sub) sub.onclick = () => { location.href = feedUrl(D.feed_token).replace(/^https:/, "webcal:"); };
   if (key === "nutrition") bindNutrition();
@@ -367,7 +393,7 @@ function bindWorkouts() {
 
 /* ---------------- capture (voice / text) ---------------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-function openCapture(autoStart = false, forceArea = null) {
+function openCapture(autoStart = false, forceKey = null) {
   const areas = D.areas.filter((a) => a.active !== false && a.key !== "claude");
   sheet(`<h3>מה לשמור במוח?</h3>
     <div class="rec">
@@ -378,30 +404,40 @@ function openCapture(autoStart = false, forceArea = null) {
     <div id="pv"></div>
     <div class="actions"><button class="ghost" id="cx">ביטול</button><button class="primary" id="cs">שמירה במוח</button></div>`);
   const ta = document.getElementById("cap");
-  let chosen = forceArea; let source = "text"; let current = null;
+  let source = "text"; let current = []; const picked = {};
   const update = () => {
     const text = ta.value.trim();
     const pv = document.getElementById("pv");
-    if (!text) { pv.innerHTML = ""; current = null; return; }
-    current = classify(text, D.areas);
-    if (chosen && chosen !== current.area) {
-      current.kind = { reminders: "task", calendar: "event", ideas: "idea", notes: "note", study: "deadline", nutrition: "meal", workouts: "log" }[chosen] || "note";
-      if (["nutrition", "workouts"].includes(chosen) && !current.day) current.day = today();
-      current.area = chosen;
-    }
-    const a = area(current.area);
-    pv.innerHTML = `<div class="chips">${areas.map((x) => `<button class="chip ${x.key === current.area ? "on" : ""}" data-a="${x.key}" style="--c:${x.color}">${x.emoji} ${esc(x.name)}</button>`).join("")}</div>
-      <div class="preview"><div class="k">ישמר ב${esc(a.name)} בתור</div><div style="font-weight:600;margin-top:3px">${esc(current.title)}</div>
-      ${current.day || current.at_time ? `<div class="k" style="margin-top:6px">📅 ${esc(whenLabel(current))}</div>` : ""}
-      ${current.area === "nutrition" ? `<div class="k" style="margin-top:6px">${current.data.kcal != null ? `${current.data.kcal} קל׳` : "בלי קלוריות. אפשר לבקש מ-Claude להעריך."}${current.data.protein != null ? ` · ${current.data.protein} ג׳ חלבון` : ""}</div>` : ""}</div>`;
-    pv.querySelectorAll("[data-a]").forEach((c) => (c.onclick = () => { chosen = c.dataset.a; update(); }));
+    if (!text) { pv.innerHTML = ""; current = []; return; }
+    current = classifyMany(text, D.areas).map((c, i) => {
+      const k = picked[i] || (forceKey && !picked[i] ? forceKey : null);
+      return k ? forceArea(c, k) : c;
+    });
+    const many = current.length > 1;
+    pv.innerHTML = (many ? `<div class="muted" style="font-size:13px;margin-top:8px">זיהיתי ${current.length} דברים נפרדים:</div>` : "") + current.map((c, i) => {
+      const a = area(c.area);
+      return `<div class="preview" style="border-color:${esc(a.color)}66">
+        ${many ? `<button class="x" data-rm="${i}" aria-label="הסרה">✕</button>` : ""}
+        <div class="k">${esc(a.emoji)} ישמר ב${esc(a.name)}</div><div style="font-weight:600;margin-top:3px">${esc(c.title)}</div>
+        ${c.day || c.at_time ? `<div class="k" style="margin-top:6px">📅 ${esc(whenLabel(c))}</div>` : ""}
+        ${c.area === "nutrition" ? `<div class="k" style="margin-top:6px">${c.data.kcal != null ? `${c.data.kcal} קל׳` : "בלי קלוריות. אפשר לבקש מ-Claude להעריך."}${c.data.protein != null ? ` · ${c.data.protein} ג׳ חלבון` : ""}</div>` : ""}
+        <div class="chips">${areas.map((x) => `<button class="chip ${x.key === c.area ? "on" : ""}" data-i="${i}" data-a="${x.key}" style="--c:${x.color}">${x.emoji} ${esc(x.name)}</button>`).join("")}</div>
+      </div>`;
+    }).join("");
+    pv.querySelectorAll("[data-a]").forEach((c) => (c.onclick = () => { picked[c.dataset.i] = c.dataset.a; update(); }));
+    pv.querySelectorAll("[data-rm]").forEach((c) => (c.onclick = () => {
+      const keep = current.filter((_, j) => j !== +c.dataset.rm).map((x) => x.title);
+      ta.value = keep.join("\n"); Object.keys(picked).forEach((k) => delete picked[k]); update();
+    }));
   };
   ta.oninput = update;
   document.getElementById("cx").onclick = closeSheet;
   document.getElementById("cs").onclick = async () => {
-    if (!current) return toast("כתוב או הקלט משהו");
+    if (!current.length) return toast("כתוב או הקלט משהו");
     stopRec(); closeSheet();
-    await save({ ...current, source }, `נשמר ב${area(current.area).name} 🧠`);
+    const list = current.slice();
+    for (const c of list) await save({ ...c, source }, null);
+    toast(list.length > 1 ? `נשמרו ${list.length} דברים במוח 🧠` : `נשמר ב${area(list[0].area).name} 🧠`);
   };
   let rec = null, listening = false, base = "";
   const recBtn = document.getElementById("rec");
@@ -453,7 +489,18 @@ function openItem(it) {
 function renderSettings() {
   const g = D.goals || {};
   const body = JSON.stringify({ p_code: "הקוד שלך", p_payload: { steps: "…", active_kcal: "…", exercise_min: "…", resting_hr: "…" } });
-  $app.innerHTML = head("הגדרות", "⚙️") + `
+  const pushOn = pushSupported() && Notification.permission === "granted" && localStorage.getItem("push_on");
+  $app.innerHTML = head("הגדרות", "⚙️", "#64748b") + `
+    <div class="section-title">🔔 תזכורות בפוש</div>
+    <div class="card">
+      <div style="line-height:1.55">פעמיים ביום אשלח לך מה קרוב: בבוקר מה יש היום, ובערב מה מחכה מחר.</div>
+      ${!pushSupported() || !isStandalone() ? `<div class="muted mt" style="font-size:14px">באייפון התראות עובדות רק מהאפליקציה שעל מסך הבית: ב-Safari לוחצים שיתוף ← הוסף למסך הבית, פותחים משם, וחוזרים לכאן.</div>` : ""}
+      <form id="pt" class="grid2 mt"><div><label class="f">בוקר</label><input name="a" type="time" value="${esc(D.push?.times?.[0] || "08:30")}" /></div><div><label class="f">ערב</label><input name="b" type="time" value="${esc(D.push?.times?.[1] || "20:00")}" /></div></form>
+      <div style="display:flex;gap:8px" class="mt">
+        ${pushOn ? `<button class="ghost" id="pt-test" style="flex:1">התראת בדיקה</button><button class="ghost" id="pt-off" style="flex:1">כיבוי</button>` : `<button class="primary" id="pt-on" style="flex:1" ${pushSupported() ? "" : "disabled"}>להפעיל התראות</button>`}
+        <button class="ghost" id="pt-save" style="flex:1">שמירת שעות</button>
+      </div>
+    </div>
     <div class="section-title">⌚ חיבור Apple Watch (דרך Shortcuts)</div>
     <div class="card">
       <div style="line-height:1.55">אפליקציה מהדפדפן לא יכולה לקרוא את Apple Health ישירות, אז קיצור דרך באייפון שולח את הנתונים למוח פעם ביום.</div>
@@ -498,6 +545,13 @@ function renderSettings() {
     <form class="card" id="cf"><input name="c" type="password" placeholder="קוד חדש (לפחות 6 תווים)" minlength="6" required /><button class="ghost mt" style="width:100%">החלפת קוד</button></form>
     <button class="ghost mt" id="lo" style="width:100%">יציאה מהמכשיר הזה</button>
     <div class="muted mt" style="font-size:12px;text-align:center">My Brain · גרסה 1</div>`;
+  const on = document.getElementById("pt-on"); if (on) on.onclick = enablePush;
+  const off = document.getElementById("pt-off"); if (off) off.onclick = disablePush;
+  const tst = document.getElementById("pt-test"); if (tst) tst.onclick = async () => { try { await api.pushTest(); toast("נשלחה התראת בדיקה"); } catch (e) { handleErr(e); } };
+  document.getElementById("pt-save").onclick = async () => {
+    const f = new FormData(document.getElementById("pt"));
+    try { D.push = await api.pushTimes([f.get("a"), f.get("b")].filter(Boolean)); toast("השעות נשמרו"); } catch (e) { toast("שעה לא תקינה"); }
+  };
   $app.querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); toast("הועתק"); } catch { toast("לא הצלחתי להעתיק"); } }));
   document.getElementById("sub").onclick = () => { location.href = feedUrl(D.feed_token).replace(/^https:/, "webcal:"); };
   document.getElementById("gf").onsubmit = async (ev) => {
@@ -522,6 +576,35 @@ function renderSettings() {
   document.getElementById("lo").onclick = () => { if (confirm("לצאת? תצטרך את הקוד כדי להיכנס שוב.")) { setCode(""); D = null; location.hash = ""; boot(); } };
 }
 
+
+/* ---------------- push ---------------- */
+const isStandalone = () => window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const b64ToBytes = (b64) => { const p = "=".repeat((4 - (b64.length % 4)) % 4); const s = atob((b64 + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
+async function enablePush() {
+  if (!pushSupported()) return toast(isStandalone() ? "המכשיר הזה לא תומך בהתראות" : "קודם להוסיף את האפליקציה למסך הבית");
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") return toast("ההתראות לא אושרו. אפשר לאשר בהגדרות האייפון");
+    const reg = await navigator.serviceWorker.ready;
+    const key = await api.pushKey();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
+    await api.pushSubscribe(sub.toJSON());
+    localStorage.setItem("push_on", "1");
+    toast("ההתראות פועלות 🔔");
+    render();
+  } catch (e) { console.error(e); toast("לא הצלחתי להפעיל התראות"); }
+}
+async function disablePush() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) { await api.pushUnsubscribe(sub.endpoint); await sub.unsubscribe(); }
+    localStorage.removeItem("push_on"); toast("ההתראות כבויות במכשיר הזה"); render();
+  } catch (e) { handleErr(e); }
+}
+
 /* ---------------- sheet ---------------- */
 let sheetCleanup = null;
 function sheet(html) {
@@ -534,7 +617,7 @@ function closeSheet() { if (sheetCleanup) { sheetCleanup(); sheetCleanup = null;
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 document.addEventListener("visibilitychange", async () => {
   if (document.visibilityState === "visible" && D && getCode() && !$sheet.innerHTML) {
-    try { D = await api.get(); render(); } catch {}
+    try { D = await api.get(); api.pushStatus().then((p) => { D.push = p; }).catch(() => {}); render(); } catch {}
   }
 });
 boot();

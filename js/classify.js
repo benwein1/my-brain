@@ -7,7 +7,7 @@ const STRONG = [
   { re: /^(רעיון|יש לי רעיון|idea)(?=[\s:,]|$)/i, area: "ideas", w: 10 },
   { re: /(אכלתי|שתיתי|נשנשתי|ארוחת (בוקר|צהריים|ערב))/, area: "nutrition", w: 8 },
   { re: /(סיימתי|עשיתי|גמרתי) אימון|התאמנתי|הייתי בחדר כושר/, area: "workouts", w: 9, kind: "log" },
-  { re: /(מבחן|בוחן|מועד [אב]|הגשה|מטלה|תרגיל \d)/, area: "study", w: 5 },
+  { re: /(מבחן|בוחן|מועד [אב]|הגש|מטל[הו]|תרגיל|קורס)/, area: "study", w: 5 },
   { re: /^(תזכיר|תזכורת|להזכיר|אל תיתן לי לשכוח)/, area: "reminders", w: 8 },
   { re: /(פגישה|אירוע|יום הולדת|חתונה|טיסה|תור ל|תור אצל)/, area: "calendar", w: 5 },
 ];
@@ -40,7 +40,7 @@ function parseWhen(text) {
       day = addDays(t, diff); cut(m[0]);
     }
   }
-  if (!day && (m = s.match(/(?:ב-?|ב )?(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/))) {
+  if (!day && (m = s.match(/(?:(?:עד |ב|ל|ה|מ)-? ?(?:ה-?)?)?(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/))) {
     const dd = +m[1], mm = +m[2];
     if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12) {
       let yy = m[3] ? +m[3] : +t.slice(0, 4);
@@ -86,8 +86,9 @@ function stripMacros(s) {
 }
 
 function cleanTitle(s) {
-  let t = s.trim();
+  let t = s.trim().replace(/^(וגם|ובנוסף|ועוד)\s+/, "");
   for (const p of PREFIXES) t = t.replace(p, "");
+  t = t.replace(/[.,;!]+$/, "");
   t = t.replace(/^(אכלתי|שתיתי)\s+/, "").replace(/\s+[,.]$/, "").replace(/\s{2,}/g, " ").trim();
   return t ? t[0].toUpperCase() + t.slice(1) : s.trim();
 }
@@ -133,4 +134,32 @@ export function classify(raw, areas) {
     if (m) item.data.workout = ({ "פוש": "push", "פול": "pull", "רגליים": "legs", "כדורסל": "basketball" })[m[1]] || m[1].toLowerCase();
   }
   return item;
+}
+
+const KIND_OF = { reminders: "task", calendar: "event", ideas: "idea", notes: "note", study: "deadline", nutrition: "meal", workouts: "log" };
+export function forceArea(item, key) {
+  if (!key || item.area === key) return item;
+  const out = { ...item, area: key, kind: KIND_OF[key] || "note" };
+  if (key === "nutrition") out.data = { needs_estimate: true, ...item.data };
+  if (["nutrition", "workouts"].includes(key) && !out.day) out.day = item.day || null;
+  return out;
+}
+
+// One dictation can hold several things. iOS marks pauses in dictated text with RTL marks;
+// "and also", new lines and full stops split it too. "To the X area add ..." picks an area by its name.
+export function classifyMany(raw, areas) {
+  let text = (raw || "").replace(/[\u200e\u200f\u202a-\u202e]+/g, "\n").replace(/\s+(וזהו|זהו|זה הכל|זה הכול|תודה)\s*[.!]?\s*$/, "").trim();
+  let forced = null;
+  const m = text.match(/^(?:ל|ב)?(?:אזור|איזור)(?: של)? (.+?)\s+(?:תוסיף|תכניס|תשמור|שמור|הוסף|תרשום)(?: לי)?\s*/);
+  if (m) {
+    const want = m[1].replace(/^ה/, "");
+    const hit = areas.find((a) => a.name && (a.name.includes(want) || want.includes(a.name) || a.name.split(/\s+/).some((w) => w.length > 2 && want.includes(w.replace(/^ה/, "")))));
+    if (hit) { forced = hit.key; text = text.slice(m[0].length); }
+  }
+  const parts = text.split(/\n+|(?<=[.!?])\s+|\s+(?:וגם|ובנוסף|ועוד דבר)\s+/).map((x) => x.trim()).filter((x) => x.replace(/[^\p{L}\p{N}]/gu, "").length >= 2);
+  const list = (parts.length ? parts : [text]).map((t) => {
+    const c = classify(t, areas);
+    return forced ? forceArea(c, forced) : c;
+  });
+  return list;
 }
