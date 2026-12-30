@@ -18,3 +18,7 @@ Through the Supabase connector (`execute_sql`) as the project owner:
 - fill a meal's macros: update `data` of a `nutrition`/`meal` item and remove `needs_estimate`.
 - add an event: insert with `area='calendar', kind='event', day, at_time`; it appears in the subscribed iPhone calendar within ~30 min.
 Never read or print `code_hash` or `feed_token` into chat.
+
+## Shipping an update
+Run `scripts/bump.sh` before each push. It writes one build id into `sw.js`, `js/app.js` and `version.json`.
+An open app checks `version.json` each time Ben comes back to it and reloads once when the id differs; the service worker fetches with `no-cache`, so the reload gets the new files. Without the bump, a Home Screen app can keep showing the old version until it is closed.

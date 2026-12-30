@@ -1,12 +1,17 @@
-// App shell cache. Network first so updates arrive; cache is the fallback when offline.
-const CACHE = "my-brain-v3";
-const SHELL = ["./", "index.html", "css/styles.css", "js/app.js", "js/api.js", "js/classify.js", "js/dates.js", "js/brain.js", "js/config.js", "js/demo.js", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-180.png"];
-self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+// App shell cache. Network first, always asking the server whether a file changed (no-cache), so a new
+// version arrives on the next open; the cache is only the fallback when offline. BUILD is set by scripts/bump.sh.
+const BUILD = "2026-12-30.1344";
+const CACHE = "my-brain-" + BUILD;
+const SHELL = ["./", "index.html", "css/styles.css", "js/app.js", "js/api.js", "js/classify.js", "js/dates.js", "js/brain.js", "js/config.js", "js/demo.js", "manifest.webmanifest", "version.json", "icons/icon-192.png", "icons/icon-180.png"];
+self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin) return; // never cache the database
-  e.respondWith(fetch(e.request).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return r; }).catch(() => caches.match(e.request)));
+  e.respondWith(fetch(e.request, { cache: "no-cache" }).then((r) => {
+    if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
+    return r;
+  }).catch(() => caches.match(e.request, { ignoreSearch: true })));
 });
 
 self.addEventListener("push", (e) => {

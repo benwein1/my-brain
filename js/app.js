@@ -668,8 +668,30 @@ function sheet(html) {
 function closeSheet() { if (sheetCleanup) { sheetCleanup(); sheetCleanup = null; } $sheet.innerHTML = ""; }
 
 /* ---------------- start ---------------- */
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+/* ---------------- updates ----------------
+   A Home Screen app keeps running in the background, so a new version would only show after a full restart.
+   On each return to the app we ask the server for version.json; when BUILD differs we reload once. */
+const BUILD = "2026-12-30.1344";
+let swReg = null;
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => { swReg = r; }).catch(() => {});
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController && !$sheet.innerHTML) location.reload(); hadController = true; });
+}
+async function checkForUpdate() {
+  try {
+    swReg?.update().catch(() => {});
+    const r = await fetch("version.json?t=" + Date.now(), { cache: "no-store" });
+    const v = await r.json();
+    if (v.build && v.build !== BUILD && !$sheet.innerHTML && sessionStorage.getItem("reloaded_for") !== v.build) {
+      sessionStorage.setItem("reloaded_for", v.build);
+      location.reload();
+    }
+  } catch { /* offline */ }
+}
+setTimeout(checkForUpdate, 3000);
 document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState === "visible") checkForUpdate();
   if (document.visibilityState === "visible" && D && getCode() && !$sheet.innerHTML) {
     try { D = await api.get(); api.pushStatus().then((p) => { D.push = p; }).catch(() => {}); render(); } catch {}
   }
