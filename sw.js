@@ -1,6 +1,6 @@
 // App shell cache. Network first, always asking the server whether a file changed (no-cache), so a new
 // version arrives on the next open; the cache is only the fallback when offline. BUILD is set by scripts/bump.sh.
-const BUILD = "2026-12-30.1344";
+const BUILD = "2026-12-30.1802";
 const CACHE = "my-brain-" + BUILD;
 const SHELL = ["./", "index.html", "css/styles.css", "js/app.js", "js/api.js", "js/classify.js", "js/dates.js", "js/brain.js", "js/config.js", "js/demo.js", "manifest.webmanifest", "version.json", "icons/icon-192.png", "icons/icon-180.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting())); });

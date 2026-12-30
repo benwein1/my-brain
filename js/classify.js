@@ -9,13 +9,18 @@ const STRONG = [
   { re: /(סיימתי|עשיתי|גמרתי) אימון|התאמנתי|הייתי בחדר כושר/, area: "workouts", w: 9, kind: "log" },
   { re: /(מבחן|בוחן|מועד [אב]|הגש|מטל[הו]|תרגיל|קורס)/, area: "study", w: 5 },
   { re: /^(תזכיר|תזכורת|להזכיר|אל תיתן לי לשכוח)/, area: "reminders", w: 8 },
-  { re: /(פגישה|אירוע|יום הולדת|חתונה|טיסה|תור ל|תור אצל)/, area: "calendar", w: 5 },
+  { re: /(פגישה|אירוע|יום הולדת|חתונה|טיסה|תור ל|תור אצל|צימר|חופשה|טיול|מסיבה|הופעה)/, area: "calendar", w: 5 },
+  { re: /(ל|ב)(לו\s*["״'׳]?\s*ז|יומן)(?=[\s,.:]|$)/, area: "calendar", w: 9 },
 ];
+const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+const MONTH_RE = "(ינואר|פברואר|מרץ|מרס|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר)";
+const monthNum = (w) => (w === "מרס" ? 3 : MONTHS.indexOf(w) + 1);
 
 const PREFIXES = [
   /^(תזכיר לי ש?|תזכיר לי|תזכורת:?|להזכיר לי ש?|אל תיתן לי לשכוח ש?)\s*/,
   /^(רעיון:?|יש לי רעיון:?)\s*/,
-  /^(תוסיף|תכניס|תשמור|שמור)( לי)?( ביומן| ללו"ז| ללוז| במוח)?:?\s*/,
+  /^(תוסיף|תוסיפי|תכניס|תכניסי|תשמור|תשמרי|שמור|תרשום|תרשמי|תקבע|תקבעי)( לי)?( (?:ב|ל)(?:יומן|לו\s*["״'׳]?\s*ז|מוח))?:?\s*/,
+  /^(?:ב|ל)(?:יומן|לו\s*["״'׳]?\s*ז)\s*:?\s*/,
   /^(הערה:?|פתק:?)\s*/,
 ];
 
@@ -40,7 +45,31 @@ function parseWhen(text) {
       day = addDays(t, diff); cut(m[0]);
     }
   }
-  if (!day && (m = s.match(/(?:(?:עד |ב|ל|ה|מ)-? ?(?:ה-?)?)?(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/))) {
+  let endDay = null;
+  const mk = (dd, mm, yy, keepPast) => {
+    if (!(dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12)) return null;
+    let y = yy ? +yy : +t.slice(0, 4); if (y < 100) y += 2000;
+    let c = `${y}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    if (!yy && !keepPast && c < t) c = `${y + 1}${c.slice(4)}`;
+    return c;
+  };
+  // "ב-28 עד ה-30 בינואר", "ב28-30 לינואר", "ה-5 במרץ", "28 בינואר 2027"
+  const P = "(?:(?<![^\\s])(?:עד |ב|ל|ה|מ)-? ?(?:ה-?)?)?";
+  if (!day && (m = s.match(new RegExp(P + "(\\d{1,2})(?:\\s*(?:-|–|עד|ועד)\\s*(?:ה-?)?(\\d{1,2}))?\\s*(?:ב|ל)?-?\\s?" + MONTH_RE + "(?:\\s+(\\d{4}))?")))) {
+    const mm = monthNum(m[3]);
+    const a = mk(+m[1], mm, m[4]);
+    if (a) { day = a; if (m[2] && +m[2] > +m[1]) endDay = `${a.slice(0, 8)}${String(+m[2]).padStart(2, "0")}`; cut(m[0]); }
+  }
+  // "28.1-30.1", "28-30.1", "28/1 עד 2/2"
+  if (!day && (m = s.match(/(?:(?<![^\s])(?:עד |ב|ל|ה|מ)-? ?(?:ה-?)?)?(\d{1,2})(?:[./](\d{1,2}))?\s*(?:-|–|עד|ועד)\s*(?:ה-?)?(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/))) {
+    const a = mk(+m[1], +(m[2] || m[4]), m[5]);
+    if (a) {
+      let b = mk(+m[3], +m[4], m[5] || a.slice(0, 4), true);
+      if (b && b < a) b = `${+b.slice(0, 4) + 1}${b.slice(4)}`;
+      day = a; if (b && b > a) endDay = b; cut(m[0]);
+    }
+  }
+  if (!day && (m = s.match(/(?:(?<![^\s])(?:עד |ב|ל|ה|מ)-? ?(?:ה-?)?)?(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/))) {
     const dd = +m[1], mm = +m[2];
     if (dd >= 1 && dd <= 31 && mm >= 1 && mm <= 12) {
       let yy = m[3] ? +m[3] : +t.slice(0, 4);
@@ -61,7 +90,7 @@ function parseWhen(text) {
     if (h < 24) { time = `${String(h).padStart(2, "0")}:00`; cut(m[0]); }
   }
   if (!time && /הערב/.test(text) && day === t) time = null;
-  return { day, time, rest: s.replace(/\s{2,}/g, " ").trim() };
+  return { day, time, endDay, rest: s.replace(/\s{2,}/g, " ").trim() };
 }
 
 function parseFood(text) {
@@ -127,7 +156,7 @@ export function classify(raw, areas) {
     body: text.length > 120 ? text : "",
     day: when.day || (area === "nutrition" || (area === "workouts" && kind === "log") ? today() : null),
     at_time: when.time,
-    data: area === "nutrition" ? parseFood(text) : {},
+    data: area === "nutrition" ? parseFood(text) : when.endDay ? { end_day: when.endDay } : {},
   };
   if (area === "workouts" && kind === "log") {
     const m = text.match(/(?:^|[\s,.:])(push|pull|legs|פוש|פול|רגליים|כדורסל)(?=[\s,.]|$)/i);

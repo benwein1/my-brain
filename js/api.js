@@ -12,6 +12,9 @@ async function demo(fn, args) {
   if (fn === "brain_get") return demoData;
   if (fn === "brain_save_item") { const it = { id: crypto.randomUUID(), created_at: new Date().toISOString(), data: {}, ...args.p_item }; demoData.items = demoData.items.filter((x) => x.id !== it.id).concat(it); return it; }
   if (fn === "brain_push_status") return { devices: 0, times: ["08:30", "20:00"] };
+  if (fn === "brain_delete_area") { const n = demoData.items.filter((x) => x.area === args.p_key).length;
+    demoData.items = args.p_move_to ? demoData.items.map((x) => (x.area === args.p_key ? { ...x, area: args.p_move_to } : x)) : demoData.items.filter((x) => x.area !== args.p_key);
+    demoData.areas = demoData.areas.filter((a) => a.key !== args.p_key); return { deleted: args.p_key, items: n, moved_to: args.p_move_to }; }
   if (fn === "brain_save_area") { demoData.areas = demoData.areas.map((a) => (a.key === args.p_area.key ? args.p_area : a)); return args.p_area; }
   return true;
 }
@@ -47,6 +50,7 @@ export const api = {
   deleteItem: (id) => withCode("brain_delete_item", { p_id: id }),
   setGoals: (goals) => withCode("brain_set_goals", { p_goals: goals }),
   saveArea: (area) => withCode("brain_save_area", { p_area: area }),
+  deleteArea: (key, moveTo = null) => withCode("brain_delete_area", { p_key: key, p_move_to: moveTo }),
   pushKey: () => rpc("brain_push_public_key"),
   pushSubscribe: (sub) => withCode("brain_push_subscribe", { p_sub: sub, p_ua: navigator.userAgent }),
   pushUnsubscribe: (endpoint) => withCode("brain_push_unsubscribe", { p_endpoint: endpoint }),

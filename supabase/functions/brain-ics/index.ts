@@ -8,6 +8,7 @@ const TZ = "Asia/Jerusalem";
 type Item = {
   id: string; area: string; kind: string; title: string; body: string;
   day: string; at_time: string | null; end_time: string | null; done: boolean; updated_at: string;
+  data?: { end_day?: string } | null;
 };
 
 function tzOffsetMinutes(utc: Date): number {
@@ -63,11 +64,13 @@ Deno.serve(async (req) => {
     lines.push("BEGIN:VEVENT", `UID:${it.id}${id ? "-single" : ""}@my-brain`, `DTSTAMP:${now}`);
     if (it.at_time) {
       const s = localToUtc(it.day, it.at_time.slice(0, 5));
-      const e = it.end_time ? localToUtc(it.day, it.end_time.slice(0, 5)) : new Date(s.getTime() + 60 * 60000);
+      const endDay = it.data?.end_day && /^\d{4}-\d{2}-\d{2}$/.test(it.data.end_day) && it.data.end_day > it.day ? it.data.end_day : it.day;
+      const e = it.end_time ? localToUtc(endDay, it.end_time.slice(0, 5)) : endDay !== it.day ? localToUtc(endDay, it.at_time.slice(0, 5)) : new Date(s.getTime() + 60 * 60000);
       lines.push(`DTSTART:${z(s)}`, `DTEND:${z(e > s ? e : new Date(s.getTime() + 60 * 60000))}`);
     } else {
       const d = it.day.replace(/-/g, "");
-      const n = new Date(Date.UTC(+it.day.slice(0, 4), +it.day.slice(5, 7) - 1, +it.day.slice(8, 10) + 1));
+      const last = it.data?.end_day && /^\d{4}-\d{2}-\d{2}$/.test(it.data.end_day) && it.data.end_day > it.day ? it.data.end_day : it.day;
+      const n = new Date(Date.UTC(+last.slice(0, 4), +last.slice(5, 7) - 1, +last.slice(8, 10) + 1));
       lines.push(`DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${n.toISOString().slice(0, 10).replace(/-/g, "")}`);
     }
     lines.push(fold(`SUMMARY:${esc((it.done ? "✓ " : "") + (emoji[it.area] ?? "") + it.title)}`));

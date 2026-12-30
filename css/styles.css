@@ -259,3 +259,40 @@ code, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; di
 .mt { margin-top: 12px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 #ac .chip.on { outline: 3px solid #fff; outline-offset: 2px; }
+
+/* iOS draws date and time fields wider than their box: keep them inside */
+input[type="date"], input[type="time"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; height: 50px; line-height: 22px; text-align: right; }
+input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-date-and-time-value { text-align: right; margin: 0; min-height: 22px; }
+input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webkit-calendar-picker-indicator { margin: 0; }
+.grid2 > *, .grid4 > *, .grid3 > * { min-width: 0; }
+
+/* ---------- workouts: live session and editor ---------- */
+.tpl .acts { display: flex; gap: 8px; margin-top: 12px; }
+.tpl .acts .primary { flex: 1; padding: 11px 14px; }
+.tpl .last { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+.live-head { display: flex; align-items: center; gap: 12px; }
+.live-head .clock { font-variant-numeric: tabular-nums; font-size: 34px; font-weight: 800; letter-spacing: -1px; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.ex { display: flex; align-items: center; gap: 12px; border-radius: 18px; padding: 12px 14px; }
+.ex .main { flex: 1; min-width: 0; }
+.ex .t { font-weight: 700; font-size: 16px; }
+.ex .s { color: var(--muted); font-size: 13px; margin-top: 3px; }
+.ex.done { border-color: rgba(52,211,153,.5); background: linear-gradient(160deg, rgba(52,211,153,.18), rgba(255,255,255,.03)); }
+.ex.done .t::after { content: " ✓"; color: #34d399; }
+.counter { display: flex; align-items: center; gap: 6px; flex: none; }
+.counter button { width: 42px; height: 42px; border-radius: 14px; background: rgba(255,255,255,.1); border: 1px solid var(--glass-line); font-size: 22px; font-weight: 700; display: grid; place-items: center; }
+.counter button.plus { background: linear-gradient(120deg, #8b5cf6, #ec4899); border: 0; color: #fff; }
+.counter b { min-width: 46px; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; }
+.setdots { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+.setdots i { width: 14px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.14); }
+.setdots i.on { background: linear-gradient(90deg, #34d399, #22d3ee); }
+.live-bar { position: sticky; top: calc(var(--safe-top) + 6px); z-index: 4; margin: 0 0 12px; padding: 12px 14px; border-radius: 18px; }
+.ex-edit { display: grid; grid-template-columns: 1fr 64px 76px auto; gap: 6px; align-items: center; padding: 10px; border-radius: 16px; }
+.ex-edit input { padding: 10px; border-radius: 12px; }
+.ex-edit .tools { display: flex; gap: 4px; }
+.ex-edit .tools button { width: 32px; height: 32px; border-radius: 10px; background: rgba(255,255,255,.08); font-size: 14px; }
+.resume { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px; border-radius: var(--r); margin: 0 0 12px; text-align: right;
+  background: linear-gradient(120deg, rgba(52,211,153,.25), rgba(34,211,238,.15)); border: 1px solid rgba(52,211,153,.4); }
+.resume .t { flex: 1; font-weight: 600; }
+.danger { color: #fca5a5 !important; border-color: rgba(248,113,113,.4) !important; }
+.primary.danger { background: linear-gradient(120deg, #ef4444, #db2777) !important; color: #fff !important; border: 0 !important; }
+.pv-when input { padding: 10px 12px; height: 44px; }

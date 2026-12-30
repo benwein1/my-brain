@@ -21,7 +21,11 @@ function toast(msg) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2400);
 }
 function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
-const whenLabel = (i) => [prettyDay(i.day), hhmm(i.at_time)].filter(Boolean).join(" · ");
+const shortDay = (d) => `${+d.slice(8)}.${+d.slice(5, 7)}`;
+const whenLabel = (i) => i.data?.end_day && i.day && i.data.end_day > i.day
+  ? [`${shortDay(i.day)} עד ${shortDay(i.data.end_day)}`, hhmm(i.at_time)].filter(Boolean).join(" · ")
+  : [prettyDay(i.day), hhmm(i.at_time)].filter(Boolean).join(" · ");
+const DATED = ["calendar", "study", "reminders"];
 
 async function save(item, msg = "נשמר במוח 🧠") {
   try {
@@ -106,7 +110,10 @@ function render() {
   const h = location.hash.replace(/^#\/?/, "");
   const [view, arg] = h.split("/");
   window.scrollTo(0, 0);
+  if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
   if (view === "area" && arg) renderArea(decodeURIComponent(arg));
+  else if (view === "workout" && arg) renderLive(decodeURIComponent(arg));
+  else if (view === "workout-edit" && arg) renderTplEdit(decodeURIComponent(arg));
   else if (view === "settings") renderSettings();
   else renderHome();
 }
@@ -255,7 +262,9 @@ function bindQuickAdd() {
     const item = { ...c, area: k, source: "text" };
     if (k !== c.area) item.kind = { reminders: "task", calendar: "event", ideas: "idea", notes: "note", study: "deadline", nutrition: "meal" }[k] || "note";
     if (k === "nutrition") item.day = item.day || today();
-    input.value = ""; save(item);
+    input.value = "";
+    if (k === "calendar" && !item.day) { toast("לא זיהיתי תאריך. בחר יום ושמור"); return openItem(item); }
+    save(item);
   }));
 }
 
@@ -270,7 +279,8 @@ function renderArea(key) {
       `<div class="list">${open.map((i) => rowHTML(i, { right: i.day && i.day < t ? `<span class="pill bad">עבר</span>` : "" })).join("") || `<div class="empty">אין תזכורות פתוחות 🎉</div>`}</div>` +
       (done.length ? `<div class="section-title">בוצעו לאחרונה</div><div class="list">${done.map((i) => rowHTML(i)).join("")}</div>` : "");
   } else if (key === "calendar") {
-    const up = D.items.filter((i) => i.day && i.day >= t && ["calendar", "study", "reminders", "workouts"].includes(i.area) && !(i.area === "workouts" && i.kind === "log"))
+    const undated = itemsOf("calendar").filter((i) => !i.day && !i.done);
+    const up = D.items.filter((i) => i.day && (i.day >= t || (i.data?.end_day && i.data.end_day >= t)) && ["calendar", "study", "reminders", "workouts"].includes(i.area) && !(i.area === "workouts" && i.kind === "log"))
       .sort((x, y) => (x.day + (x.at_time || "99")).localeCompare(y.day + (y.at_time || "99")));
     const byDay = {};
     for (const i of up) (byDay[i.day] ||= []).push(i);
@@ -280,7 +290,9 @@ function renderArea(key) {
       quickAdd(key, "למשל: פגישה עם דני ביום חמישי ב-18:30") +
       (Object.keys(byDay).length ? Object.entries(byDay).map(([d, list]) => `<div class="section-title">${esc(prettyDay(d))}${daysBetween(t, d) > 6 ? ` · ${+d.slice(8)}.${+d.slice(5, 7)}` : ""}</div>
         <div class="list">${list.map((i) => rowHTML(i, { showArea: i.area !== "calendar", right: `<button class="small-btn" data-ics="${i.id}" aria-label="להוסיף ליומן">➕📅</button>` })).join("")}</div>`).join("")
-        : `<div class="empty">אין אירועים קרובים</div>`);
+        : `<div class="empty">אין אירועים קרובים</div>`) +
+      (undated.length ? `<div class="section-title">בלי תאריך · לא יופיעו ביומן</div>
+        <div class="list">${undated.map((i) => rowHTML(i, { right: `<button class="small-btn" data-open="${i.id}">לקבוע יום</button>` })).join("")}</div>` : "");
   } else if (key === "study") {
     const list = itemsOf(key).filter((i) => !i.done).sort((x, y) => (x.day || "9999").localeCompare(y.day || "9999"));
     body = quickAdd(key, "מטלה, מבחן או הגשה") + `<div class="list">${list.map((i) => {
@@ -348,7 +360,8 @@ function openMeal(m = null) {
     const data = { ...d };
     for (const k of ["kcal", "protein", "carbs", "fat"]) { const v = document.getElementById("m_" + k).value.trim(); if (v === "") delete data[k]; else data[k] = +v; }
     if (data.kcal != null) delete data.needs_estimate; else data.needs_estimate = true;
-    closeSheet(); save({ ...(m || {}), area: "nutrition", kind: "meal", title, day: document.getElementById("md").value || today(), data, source: m?.source || "app" });
+    const day = document.getElementById("md").value || today();
+    closeSheet(); save({ ...(m || {}), area: "nutrition", kind: "meal", title, day, data, source: m?.source || "app" });
   };
   const del = document.getElementById("mdel"); if (del) del.onclick = () => { closeSheet(); remove(m.id); };
 }
@@ -365,7 +378,8 @@ function workoutsView() {
   const last7 = Array.from({ length: 7 }, (_, i) => addDays(t, i - 6));
   const kc = last7.map((d) => num(healthOf("active_kcal", d)?.value));
   const max = Math.max(...kc, 1);
-  return `<div class="card">
+  const lv = getLive(), ltpl = lv && D.items.find((x) => x.id === lv.tpl);
+  return `${ltpl ? `<button class="resume" data-live="${ltpl.id}"><span style="font-size:22px">⏱️</span><span class="t">אימון ${esc(ltpl.title)} פעיל · ${Math.max(1, Math.round((Date.now() - lv.started) / 60000))} דק׳</span><span>להמשיך ‹</span></button>` : ""}<div class="card">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-size:18px">השבוע: ${gym.length}/${goal} אימונים</b><span class="muted" style="font-size:13px">כדורסל: ${logs.length - gym.length}</span></div>
       <div class="week mt">${Array.from({ length: 7 }, (_, i) => { const d = addDays(s, i); const has = logs.filter((w) => w.day === d);
         return `<div class="d ${has.length ? "has" : ""} ${d === t ? "today" : ""}">${DAYS[i].slice(0, 1)}׳<br>${has.map((w) => w.data?.workout === "basketball" ? "🏀" : "💪").join("") || "·"}</div>`; }).join("")}</div>
@@ -380,8 +394,12 @@ function workoutsView() {
       </div><div class="card mt"><div class="muted" style="font-size:13px">קלוריות פעילות, 7 ימים</div><div class="spark-bars">${kc.map((v) => `<i style="height:${Math.max(4, Math.round((v / max) * 100))}%"></i>`).join("")}</div></div>`
       : `<div class="card">עוד לא הגיעו נתונים מהשעון. <a href="#/settings">איך מחברים את Apple Watch</a></div>`}
     <div class="section-title">התוכניות שלך</div>
-    ${tpls.map((w) => `<div class="card tpl"><div class="h"><b>${esc(w.title)}</b><button class="small-btn" data-done="${w.id}">סיימתי ✓</button></div>
-      <ul>${(w.data?.exercises || []).map((e) => `<li>${esc(e.name)} · ${esc(e.sets)}×${esc(e.reps)}</li>`).join("")}</ul></div>`).join("")}
+    ${tpls.map((w) => { const last = lastLogOf(w);
+      return `<div class="card tpl"><div class="h"><b>${esc(w.title)}</b><button class="small-btn" data-tedit="${w.id}" aria-label="עריכת האימון">✏️ עריכה</button></div>
+      <ul>${(w.data?.exercises || []).map((e) => `<li>${esc(e.name)} · ${esc(e.sets)}×${esc(e.reps)}</li>`).join("") || `<li>עוד אין תרגילים</li>`}</ul>
+      ${last ? `<div class="last">פעם אחרונה: ${esc(prettyDay(last.day))}${last.data?.minutes ? ` · ${last.data.minutes} דק׳` : ""}</div>` : ""}
+      <div class="acts"><button class="primary" data-live="${w.id}">▶ להתחיל אימון</button><button class="ghost" data-done="${w.id}" style="padding:11px 14px">סיימתי ✓</button></div></div>`; }).join("")}
+    <button class="ghost" id="newtpl" style="width:100%;margin-bottom:10px">➕ סוג אימון חדש</button>
     <div style="display:flex;gap:8px"><button class="ghost" id="bb" style="flex:1">🏀 הייתי בכדורסל</button><button class="ghost" id="other" style="flex:1">אימון אחר</button></div>
     ${logs.length ? `<div class="section-title">נרשמו השבוע</div><div class="list">${logs.map((w) => rowHTML(w, { check: false })).join("")}</div>` : ""}`;
 }
@@ -390,6 +408,9 @@ function bindWorkouts() {
     const tpl = D.items.find((x) => x.id === b.dataset.done);
     save({ area: "workouts", kind: "log", title: `אימון ${tpl.title}`, day: today(), data: { workout: tpl.ext_id?.replace("workout:", "") || tpl.title, template_id: tpl.id }, source: "app" }, "אימון נרשם 💪");
   }));
+  $app.querySelectorAll("[data-live]").forEach((b) => (b.onclick = () => go(`#/workout/${b.dataset.live}`)));
+  $app.querySelectorAll("[data-tedit]").forEach((b) => (b.onclick = () => go(`#/workout-edit/${b.dataset.tedit}`)));
+  document.getElementById("newtpl").onclick = () => go("#/workout-edit/new");
   document.getElementById("bb").onclick = () => save({ area: "workouts", kind: "log", title: "כדורסל", day: today(), data: { workout: "basketball" }, source: "app" }, "כדורסל נרשם 🏀");
   document.getElementById("other").onclick = () => openItem({ area: "workouts", kind: "log", title: "", day: today(), data: {} });
 }
@@ -407,14 +428,20 @@ function openCapture(autoStart = false, forceKey = null) {
     <div id="pv"></div>
     <div class="actions"><button class="ghost" id="cx">ביטול</button><button class="primary" id="cs">שמירה במוח</button></div>`);
   const ta = document.getElementById("cap");
-  let source = "text"; let current = []; const picked = {};
+  let source = "text"; let current = []; const picked = {}; const when = {};
   const update = () => {
     const text = ta.value.trim();
     const pv = document.getElementById("pv");
     if (!text) { pv.innerHTML = ""; current = []; return; }
     current = classifyMany(text, liveAreas()).map((c, i) => {
       const k = picked[i] || (forceKey && !picked[i] ? forceKey : null);
-      return k ? forceArea(c, k) : c;
+      let out = k ? forceArea(c, k) : c;
+      const o = when[i];
+      if (o) { out = { ...out, data: { ...(out.data || {}) } };
+        if ("day" in o) out.day = o.day || null;
+        if ("time" in o) out.at_time = o.time || null;
+        if ("end" in o) { if (o.end) out.data.end_day = o.end; else delete out.data.end_day; } }
+      return out;
     });
     const many = current.length > 1;
     pv.innerHTML = (many ? `<div class="muted" style="font-size:13px;margin-top:8px">זיהיתי ${current.length} דברים נפרדים:</div>` : "") + current.map((c, i) => {
@@ -422,23 +449,34 @@ function openCapture(autoStart = false, forceKey = null) {
       return `<div class="preview" style="border-color:${esc(a.color)}66">
         ${many ? `<button class="x" data-rm="${i}" aria-label="הסרה">✕</button>` : ""}
         <div class="k">${esc(a.emoji)} ישמר ב${esc(a.name)}</div><div style="font-weight:600;margin-top:3px">${esc(c.title)}</div>
-        ${c.day || c.at_time ? `<div class="k" style="margin-top:6px">📅 ${esc(whenLabel(c))}</div>` : ""}
+        ${DATED.includes(c.area) ? `<div class="grid2 pv-when" style="margin-top:8px">
+            <div><label class="f" style="margin-top:0">יום</label><input type="date" data-pd="${i}" value="${esc(c.day || "")}" /></div>
+            <div><label class="f" style="margin-top:0">${c.area === "calendar" ? "עד יום" : "שעה"}</label>${c.area === "calendar"
+              ? `<input type="date" data-pe="${i}" value="${esc(c.data?.end_day || "")}" />` : `<input type="time" data-pt="${i}" value="${esc(c.at_time || "")}" />`}</div></div>
+          ${c.area === "calendar" && c.at_time ? `<div class="k" style="margin-top:6px">🕒 ${esc(c.at_time)}</div>` : ""}
+          ${c.area === "calendar" && !c.day ? `<div class="k" style="margin-top:6px;color:#fbbf24">לא זיהיתי תאריך. בחר יום כדי שזה יופיע בלו״ז וביומן.</div>` : ""}`
+          : c.day || c.at_time ? `<div class="k" style="margin-top:6px">📅 ${esc(whenLabel(c))}</div>` : ""}
         ${c.area === "nutrition" ? `<div class="k" style="margin-top:6px">${c.data.kcal != null ? `${c.data.kcal} קל׳` : "בלי קלוריות. אפשר לבקש מ-Claude להעריך."}${c.data.protein != null ? ` · ${c.data.protein} ג׳ חלבון` : ""}</div>` : ""}
         <div class="chips">${areas.map((x) => `<button class="chip ${x.key === c.area ? "on" : ""}" data-i="${i}" data-a="${x.key}" style="--c:${x.color}">${x.emoji} ${esc(x.name)}</button>`).join("")}</div>
       </div>`;
     }).join("");
     pv.querySelectorAll("[data-a]").forEach((c) => (c.onclick = () => { picked[c.dataset.i] = c.dataset.a; update(); }));
+    const setWhen = (el, f) => { el.onchange = () => { (when[el.dataset[f === "day" ? "pd" : f === "end" ? "pe" : "pt"]] ||= {})[f] = el.value; update(); }; };
+    pv.querySelectorAll("[data-pd]").forEach((el) => setWhen(el, "day"));
+    pv.querySelectorAll("[data-pe]").forEach((el) => setWhen(el, "end"));
+    pv.querySelectorAll("[data-pt]").forEach((el) => setWhen(el, "time"));
     pv.querySelectorAll("[data-rm]").forEach((c) => (c.onclick = () => {
       const keep = current.filter((_, j) => j !== +c.dataset.rm).map((x) => x.title);
-      ta.value = keep.join("\n"); Object.keys(picked).forEach((k) => delete picked[k]); update();
+      ta.value = keep.join("\n"); Object.keys(picked).forEach((k) => delete picked[k]); Object.keys(when).forEach((k) => delete when[k]); update();
     }));
   };
-  ta.oninput = update;
+  ta.oninput = () => { Object.keys(when).forEach((k) => delete when[k]); update(); };
   document.getElementById("cx").onclick = closeSheet;
   document.getElementById("cs").onclick = async () => {
     if (!current.length) return toast("כתוב או הקלט משהו");
+    if (current.some((c) => c.area === "calendar" && !c.day)) return toast("חסר יום לאירוע בלו״ז. בחר יום ושמור");
     stopRec(); closeSheet();
-    const list = current.slice();
+    const list = current.map((c) => (c.data?.end_day && (!c.day || c.data.end_day <= c.day) ? { ...c, data: { ...c.data, end_day: undefined } } : c));
     for (const c of list) await save({ ...c, source }, null);
     toast(list.length > 1 ? `נשמרו ${list.length} דברים במוח 🧠` : `נשמר ב${area(list[0].area).name} 🧠`);
   };
@@ -476,13 +514,22 @@ function openItem(it) {
     <label class="f">פרטים</label><textarea id="ib" style="min-height:80px">${esc(it.body || "")}</textarea>
     <label class="f">אזור במוח</label><select id="ia">${areas.map((a) => `<option value="${a.key}" ${a.key === it.area ? "selected" : ""}>${a.emoji} ${esc(a.name)}</option>`).join("")}</select>
     <div class="grid2"><div><label class="f">יום</label><input id="id" type="date" value="${it.day || ""}" /></div><div><label class="f">שעה</label><input id="ih" type="time" value="${hhmm(it.at_time)}" /></div></div>
+    <div id="iendw" ${it.area === "calendar" ? "" : "hidden"}><label class="f">עד יום (לאירוע של כמה ימים)</label><input id="iend" type="date" value="${esc(it.data?.end_day || "")}" /></div>
     <div class="actions">${it.id ? `<button class="ghost" id="idel">מחיקה</button>` : ""}${it.id && it.day ? `<button class="ghost" id="iics">➕📅 לאייפון</button>` : ""}<button class="primary" id="isave">שמירה</button></div>`);
+  const iaSel = document.getElementById("ia");
+  iaSel.onchange = () => { document.getElementById("iendw").hidden = iaSel.value !== "calendar"; };
   document.getElementById("isave").onclick = () => {
     const title = document.getElementById("it").value.trim(); if (!title) return toast("חסרה כותרת");
-    const ar = document.getElementById("ia").value;
+    const ar = iaSel.value;
+    const day = document.getElementById("id").value || null;
+    if (ar === "calendar" && !day) return toast("בחר יום, כדי שזה יופיע בלו״ז וביומן");
+    let end = ar === "calendar" ? document.getElementById("iend").value || null : null;
+    if (end && (!day || end <= day)) end = null;
+    const data = { ...(it.data || {}) }; if (end) data.end_day = end; else delete data.end_day;
+    const body = document.getElementById("ib").value, at_time = document.getElementById("ih").value || null;
     closeSheet();
-    save({ ...it, title, body: document.getElementById("ib").value, area: ar, kind: ar === it.area ? it.kind : ({ reminders: "task", calendar: "event", ideas: "idea", study: "deadline", workouts: "log" }[ar] || "note"),
-      day: document.getElementById("id").value || null, at_time: document.getElementById("ih").value || null, source: it.source || "app" });
+    save({ ...it, title, body, area: ar, kind: ar === it.area ? it.kind : ({ reminders: "task", calendar: "event", ideas: "idea", study: "deadline", workouts: "log" }[ar] || "note"),
+      day, at_time, data, source: it.source || "app" });
   };
   const del = document.getElementById("idel"); if (del) del.onclick = () => { if (confirm("למחוק?")) { closeSheet(); remove(it.id); } };
   const ics = document.getElementById("iics"); if (ics) ics.onclick = () => addToIphone(it.id);
@@ -590,6 +637,99 @@ function renderSettings() {
 
 
 
+
+/* ---------------- live workout + workout editor ---------------- */
+let liveTimer = null;
+const LIVE_KEY = "brain_live";
+const getLive = () => { try { return JSON.parse(localStorage.getItem(LIVE_KEY) || "null"); } catch { return null; } };
+const setLive = (v) => (v ? localStorage.setItem(LIVE_KEY, JSON.stringify(v)) : localStorage.removeItem(LIVE_KEY));
+const workoutKey = (tpl) => tpl.ext_id?.startsWith("workout:") ? tpl.ext_id.slice(8) : tpl.id;
+const lastLogOf = (tpl) => itemsOf("workouts").filter((w) => w.kind === "log" && (w.data?.template_id === tpl.id || w.data?.workout === workoutKey(tpl)))
+  .sort((a, b) => (b.day + b.created_at).localeCompare(a.day + a.created_at))[0];
+const clock = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(x).padStart(2, "0"); };
+
+function renderLive(id) {
+  const tpl = D.items.find((x) => x.id === id && x.kind === "template");
+  if (!tpl) return go("#/area/workouts");
+  let lv = getLive();
+  if (lv && lv.tpl !== id) {
+    const other = D.items.find((x) => x.id === lv.tpl);
+    if (other && !confirm(`יש אימון ${other.title} פעיל. לסגור אותו בלי לשמור ולהתחיל ${tpl.title}?`)) return go(`#/workout/${other.id}`);
+    lv = null;
+  }
+  if (!lv) { lv = { tpl: id, started: Date.now(), done: {} }; setLive(lv); }
+  const ex = tpl.data?.exercises || [];
+  const last = lastLogOf(tpl);
+  const lastDone = (name) => last?.data?.exercises?.find?.((e) => e.name === name)?.done;
+  const totals = () => { const target = ex.reduce((n, e) => n + (num(e.sets) || 1), 0); const done = ex.reduce((n, e, i) => n + (lv.done[i] || 0), 0); return { target, done }; };
+  const draw = () => {
+    const { target, done } = totals();
+    $app.innerHTML = `<div class="fade-in">${head("אימון " + tpl.title, "⏱️", "#ef4444")}
+      <div class="card live-bar"><div class="live-head"><span class="clock" id="clk">${clock(Date.now() - lv.started)}</span>
+        <div style="flex:1"><div class="muted" style="font-size:13px">${done} מתוך ${target} סטים</div><div class="bar mt" style="margin-top:6px"><i style="width:${target ? Math.round((done / target) * 100) : 0}%"></i></div></div></div></div>
+      <div class="list">${ex.map((e, i) => { const n = lv.done[i] || 0, goal = num(e.sets) || 1, prev = lastDone(e.name);
+        return `<div class="card ex ${n >= goal ? "done" : ""}">
+          <div class="main" data-all="${i}"><div class="t">${esc(e.name)}</div><div class="s">יעד ${esc(goal)}×${esc(e.reps)}${prev != null ? ` · פעם קודמת ${prev}` : ""}</div>
+            <div class="setdots">${Array.from({ length: Math.max(goal, n) }, (_, k) => `<i class="${k < n ? "on" : ""}"></i>`).join("")}</div></div>
+          <div class="counter"><button data-minus="${i}" aria-label="להוריד סט">−</button><b>${n}/${goal}</b><button class="plus" data-plus="${i}" aria-label="סט בוצע">+</button></div></div>`; }).join("") || `<div class="empty">אין תרגילים באימון הזה. <a href="#/workout-edit/${tpl.id}">להוסיף תרגילים</a></div>`}</div>
+      <div class="actions" style="display:flex;gap:10px;margin-top:16px"><button class="ghost" id="lcancel" style="flex:1">ביטול</button><button class="primary" id="lfinish" style="flex:2">סיום ושמירה</button></div></div>`;
+    $app.querySelectorAll("[data-plus]").forEach((b) => (b.onclick = () => { const i = +b.dataset.plus; lv.done[i] = (lv.done[i] || 0) + 1; setLive(lv); if (navigator.vibrate) navigator.vibrate(15); draw(); }));
+    $app.querySelectorAll("[data-minus]").forEach((b) => (b.onclick = () => { const i = +b.dataset.minus; lv.done[i] = Math.max(0, (lv.done[i] || 0) - 1); setLive(lv); draw(); }));
+    $app.querySelectorAll("[data-all]").forEach((b) => (b.onclick = () => { const i = +b.dataset.all, goal = num(ex[i].sets) || 1; lv.done[i] = (lv.done[i] || 0) >= goal ? 0 : goal; setLive(lv); draw(); }));
+    document.getElementById("lcancel").onclick = () => { if (confirm("לבטל את האימון בלי לשמור?")) { setLive(null); go("#/area/workouts"); } };
+    document.getElementById("lfinish").onclick = async () => {
+      const { target, done } = totals();
+      if (!done && !confirm("לא סימנת אף סט. לשמור בכל זאת?")) return;
+      const minutes = Math.max(1, Math.round((Date.now() - lv.started) / 60000));
+      const exercises = ex.map((e, i) => ({ name: e.name, sets: num(e.sets) || 1, reps: e.reps, done: lv.done[i] || 0 }));
+      const saved = await save({ area: "workouts", kind: "log", title: `אימון ${tpl.title}`, day: today(), body: `${done} מתוך ${target} סטים · ${minutes} דק׳`,
+        data: { workout: workoutKey(tpl), template_id: tpl.id, minutes, sets_done: done, sets_target: target, exercises }, source: "app" }, "האימון נשמר 💪");
+      if (saved) { setLive(null); go("#/area/workouts"); }
+    };
+  };
+  draw();
+  liveTimer = setInterval(() => { const c = document.getElementById("clk"); if (c) c.textContent = clock(Date.now() - lv.started); }, 1000);
+}
+
+function renderTplEdit(id) {
+  const isNew = id === "new";
+  const tpl = isNew ? null : D.items.find((x) => x.id === id && x.kind === "template");
+  if (!isNew && !tpl) return go("#/area/workouts");
+  let name = tpl?.title || "";
+  let ex = (tpl?.data?.exercises || []).map((e) => ({ name: e.name || "", sets: e.sets ?? 3, reps: e.reps ?? "10" }));
+  if (isNew && !ex.length) ex = [{ name: "", sets: 3, reps: "10" }];
+  const read = () => { name = document.getElementById("tn").value; $app.querySelectorAll(".ex-edit").forEach((r, i) => {
+    ex[i] = { name: r.querySelector("[data-f=name]").value, sets: r.querySelector("[data-f=sets]").value, reps: r.querySelector("[data-f=reps]").value }; }); };
+  const draw = () => {
+    $app.innerHTML = `<div class="fade-in">${head(isNew ? "אימון חדש" : "עריכת " + name, "✏️", "#ef4444")}
+      <label class="f">שם האימון</label><input id="tn" maxlength="40" value="${esc(name)}" placeholder="למשל: גב וכתפיים" />
+      <div class="section-title">תרגילים</div>
+      <div class="muted" style="font-size:12.5px;margin:-4px 6px 8px">שם · סטים · חזרות</div>
+      <div class="list">${ex.map((e, i) => `<div class="card ex-edit">
+        <input data-f="name" value="${esc(e.name)}" placeholder="תרגיל" />
+        <input data-f="sets" inputmode="numeric" value="${esc(e.sets)}" aria-label="סטים" />
+        <input data-f="reps" value="${esc(e.reps)}" aria-label="חזרות" />
+        <div class="tools"><button data-up="${i}" aria-label="למעלה" ${i ? "" : "disabled style=opacity:.3"}>↑</button><button data-del="${i}" aria-label="מחיקה">✕</button></div></div>`).join("")}</div>
+      <button class="ghost mt" id="addex" style="width:100%">➕ תרגיל</button>
+      <div class="actions" style="display:flex;gap:10px;margin-top:18px">${isNew ? "" : `<button class="ghost" id="tdel" style="flex:1">מחיקת האימון</button>`}<button class="primary" id="tsave" style="flex:2">שמירה</button></div></div>`;
+    document.getElementById("addex").onclick = () => { read(); ex.push({ name: "", sets: 3, reps: "10" }); draw(); const ins = $app.querySelectorAll('[data-f="name"]'); ins[ins.length - 1]?.focus(); };
+    $app.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { read(); ex.splice(+b.dataset.del, 1); draw(); }));
+    $app.querySelectorAll("[data-up]").forEach((b) => (b.onclick = () => { read(); const i = +b.dataset.up; if (i) [ex[i - 1], ex[i]] = [ex[i], ex[i - 1]]; draw(); }));
+    document.getElementById("tsave").onclick = async () => {
+      read();
+      const title = name.trim(); if (!title) return toast("חסר שם לאימון");
+      const exercises = ex.filter((e) => e.name.trim()).map((e) => ({ name: e.name.trim(), sets: Math.max(1, Math.min(20, parseInt(e.sets, 10) || 1)), reps: String(e.reps || "").trim() || "10" }));
+      const order = tpl?.data?.order ?? 1 + Math.max(0, ...itemsOf("workouts").filter((w) => w.kind === "template").map((w) => num(w.data?.order)));
+      const saved = await save({ ...(tpl || {}), area: "workouts", kind: "template", title, data: { ...(tpl?.data || {}), order, exercises }, source: tpl?.source || "app" }, "האימון נשמר");
+      if (saved) go("#/area/workouts");
+    };
+    const del = document.getElementById("tdel");
+    if (del) del.onclick = () => { if (confirm(`למחוק את האימון ${tpl.title}? האימונים שכבר נרשמו נשארים.`)) { remove(tpl.id); go("#/area/workouts"); } };
+  };
+  draw();
+}
+
 /* ---------------- edit an area ---------------- */
 const EMOJIS = ["🧠", "⏰", "📅", "💪", "🥗", "💡", "🎓", "📝", "✨", "💰", "📈", "🏠", "❤️", "👨‍👩‍👦", "🐶", "✈️", "🎮", "🏀", "📚", "🎵", "🛒", "🚗", "💼", "🧘"];
 const COLORS = ["#f59e0b", "#3b82f6", "#ef4444", "#22c55e", "#a855f7", "#06b6d4", "#ec4899", "#14b8a6", "#f97316", "#64748b"];
@@ -604,7 +744,10 @@ function openAreaEdit(a) {
     <div class="chips" id="ac">${COLORS.map((c) => `<button class="chip ${c === color ? "on" : ""}" data-c="${c}" style="--c:${c};width:38px;height:38px;padding:0;background:${c}" aria-label="צבע"></button>`).join("")}</div>
     <label class="f">מילים שישייכו לכאן (מופרדות בפסיק)</label><textarea id="ak" style="min-height:70px">${esc((a.keywords || []).join(", "))}</textarea>
     <label class="f" style="display:flex;align-items:center;gap:10px;color:var(--text)"><input id="aa" type="checkbox" style="width:22px;height:22px" ${a.active === false ? "" : "checked"} />להציג במוח</label>
-    <div class="actions"><button class="ghost" id="ax">ביטול</button><button class="primary" id="as">שמירה</button></div>`);
+    <div class="actions"><button class="ghost" id="ax">ביטול</button><button class="primary" id="as">שמירה</button></div>
+    ${PROTECTED_AREAS.includes(a.key) ? `<div class="muted" style="font-size:13px;margin-top:14px;text-align:center">את האזור הזה אפשר רק להסתיר: הווידג׳ט, ההתראות והיומן נשענים עליו.</div>`
+      : `<button class="ghost danger" id="adel" style="width:100%;margin-top:14px">🗑️ מחיקת האזור</button>`}`);
+  const del = document.getElementById("adel"); if (del) del.onclick = () => openAreaDelete(a);
   const ei = document.getElementById("aei");
   document.querySelectorAll("#ae [data-e]").forEach((b) => (b.onclick = () => { emoji = b.dataset.e; ei.value = emoji; document.querySelectorAll("#ae .chip").forEach((x) => x.classList.toggle("on", x === b)); }));
   ei.oninput = () => { emoji = ei.value.trim() || "•"; document.querySelectorAll("#ae .chip").forEach((x) => x.classList.toggle("on", x.dataset.e === emoji)); };
@@ -618,6 +761,30 @@ function openAreaEdit(a) {
       const saved = await api.saveArea(next);
       D.areas = D.areas.map((x) => (x.key === saved.key ? saved : x));
       closeSheet(); toast("האזור עודכן"); render();
+    } catch (e) { handleErr(e); }
+  };
+}
+const PROTECTED_AREAS = ["calendar", "study", "reminders"];
+function openAreaDelete(a) {
+  const n = itemsOf(a.key).length;
+  const targets = D.areas.filter((x) => x.key !== a.key && x.key !== "claude");
+  const def = targets.find((x) => x.key === "notes") || targets[0];
+  sheet(`<h3>למחוק את ${esc(a.emoji)} ${esc(a.name)}?</h3>
+    <div style="line-height:1.55">האזור יימחק מהמוח לגמרי. ${n ? `יש בו ${n} פריטים. מה לעשות איתם?` : "אין בו פריטים."}</div>
+    ${n ? `<label class="f" style="display:flex;align-items:center;gap:10px;color:var(--text)"><input type="radio" name="dm" value="move" checked style="width:20px;height:20px" />להעביר אותם לאזור:</label>
+      <select id="dt">${targets.map((x) => `<option value="${x.key}" ${x === def ? "selected" : ""}>${x.emoji} ${esc(x.name)}</option>`).join("")}</select>
+      <label class="f" style="display:flex;align-items:center;gap:10px;color:var(--text)"><input type="radio" name="dm" value="drop" style="width:20px;height:20px" />למחוק אותם יחד עם האזור</label>` : ""}
+    <div class="actions"><button class="ghost" id="dx">ביטול</button><button class="primary danger" id="dgo">מחיקה</button></div>`);
+  document.getElementById("dx").onclick = () => openAreaEdit(a);
+  document.getElementById("dgo").onclick = async () => {
+    const drop = n && document.querySelector('input[name="dm"]:checked')?.value === "drop";
+    const moveTo = n && !drop ? document.getElementById("dt").value : null;
+    if (drop && !confirm(`למחוק את האזור ואת ${n} הפריטים שבו?`)) return;
+    try {
+      await api.deleteArea(a.key, moveTo);
+      closeSheet(); D = await api.get();
+      toast(moveTo ? `האזור נמחק. ${n} פריטים עברו ל${area(moveTo).name}` : "האזור נמחק");
+      if (location.hash === "#/settings") render(); else go("#/settings");
     } catch (e) { handleErr(e); }
   };
 }
@@ -671,7 +838,7 @@ function closeSheet() { if (sheetCleanup) { sheetCleanup(); sheetCleanup = null;
 /* ---------------- updates ----------------
    A Home Screen app keeps running in the background, so a new version would only show after a full restart.
    On each return to the app we ask the server for version.json; when BUILD differs we reload once. */
-const BUILD = "2026-12-30.1344";
+const BUILD = "2026-12-30.1802";
 let swReg = null;
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => { swReg = r; }).catch(() => {});
